@@ -1,0 +1,22 @@
+{
+  "name": "linak-streamdeck-bridge",
+  "version": "0.2.0",
+  "description": "Control a Bluetooth LINAK desk and expose simple endpoints for Stream Deck integration.",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "deskctl": "bin/deskctl.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "discover": "node src/discover.js",
+    "lint": "node --check src/index.js src/server.js src/config.js src/mac-controller.js src/discover.js bin/deskctl.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

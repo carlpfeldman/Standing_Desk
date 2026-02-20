@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.log
+launchd.out.log
+launchd.err.log
+desk-bridge.log
+.DS_Store
