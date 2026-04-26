@@ -26,8 +26,8 @@ const app = createServer(controller, {
   macroPulseMs: config.linak.macroPulseMs
 });
 
-app.listen(config.port, () => {
-  console.log(`LINAK bridge listening on http://127.0.0.1:${config.port}`);
+app.listen(config.port, "0.0.0.0", () => {
+  console.log(`LINAK bridge listening on http://0.0.0.0:${config.port} (open http://<your-mac-ip>:${config.port} on your phone)`);
   if (config.linak.safetyStopSeconds > 0) {
     console.log(`Safety auto-stop enabled: ${config.linak.safetyStopSeconds}s`);
   } else {
