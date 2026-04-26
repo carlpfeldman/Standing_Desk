@@ -4,9 +4,10 @@ This app lets you control a Bluetooth LINAK standing desk from local commands an
 
 ## Architecture
 
-- Node/Express local API on `127.0.0.1:3976`
+- Node/Express local API on `127.0.0.1:3976` (configurable for LAN access)
 - Native macOS BLE helper at `swift/DeskBLEHelper.swift` (CoreBluetooth)
 - Stream Deck triggers API through `deskctl` and scripts
+- Mobile-friendly web UI served at `GET /`
 
 ## Install
 
@@ -67,8 +68,23 @@ node bin/deskctl.js sit
 node bin/deskctl.js stand
 ```
 
+## Mobile Access
+
+To control the desk from your phone or tablet on the same WiFi network:
+
+1. Find your Mac's local IP address: `ipconfig getifaddr en0`
+2. In `.env`, set:
+   ```dotenv
+   BIND_HOST=0.0.0.0
+   API_TOKEN=your-secret-token
+   ```
+3. Restart the server, then open `http://<mac-ip>:3976/?token=your-secret-token` on your phone.
+
+The page shows Sit, Stand, Up, Down, and Stop buttons. The token is passed automatically for API calls made from the UI.
+
 ## API
 
+- `GET /` — Mobile web UI
 - `POST /move/up`
 - `POST /move/down`
 - `POST /move/stop`
@@ -77,6 +93,8 @@ node bin/deskctl.js stand
 - `POST /move/sit`
 - `POST /move/stand`
 - `GET /health`
+
+When `API_TOKEN` is set, all `POST` endpoints require `Authorization: Bearer <token>`.
 
 ## Stream Deck shell commands
 

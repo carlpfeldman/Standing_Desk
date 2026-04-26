@@ -23,11 +23,19 @@ const app = createServer(controller, {
   standPresetIndex: config.linak.standPresetIndex,
   macroSitSeconds: config.linak.macroSitSeconds,
   macroStandSeconds: config.linak.macroStandSeconds,
-  macroPulseMs: config.linak.macroPulseMs
+  macroPulseMs: config.linak.macroPulseMs,
+  apiToken: config.apiToken
 });
 
-app.listen(config.port, () => {
-  console.log(`LINAK bridge listening on http://127.0.0.1:${config.port}`);
+app.listen(config.port, config.bindHost, () => {
+  console.log(`LINAK bridge listening on http://${config.bindHost}:${config.port}`);
+  if (config.bindHost !== "127.0.0.1") {
+    const tokenNote = config.apiToken ? `?token=${config.apiToken}` : "";
+    console.log(`Mobile UI: http://${config.bindHost}:${config.port}/${tokenNote}`);
+    if (!config.apiToken) {
+      console.log("Warning: API_TOKEN is not set — anyone on the network can control the desk");
+    }
+  }
   if (config.linak.safetyStopSeconds > 0) {
     console.log(`Safety auto-stop enabled: ${config.linak.safetyStopSeconds}s`);
   } else {

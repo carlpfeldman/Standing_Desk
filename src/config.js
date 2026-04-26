@@ -35,6 +35,8 @@ function parsePositiveNumber(value, fallback) {
 
 export const config = {
   port: Number(process.env.PORT || 3976),
+  bindHost: process.env.BIND_HOST || "127.0.0.1",
+  apiToken: process.env.API_TOKEN || "",
   linak: {
     deviceName: process.env.LINAK_DEVICE_NAME || "LINAK",
     deviceMac: (process.env.LINAK_DEVICE_MAC || "").toLowerCase(),
