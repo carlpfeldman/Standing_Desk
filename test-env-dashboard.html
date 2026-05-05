@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Test Environment Dashboard — Oracle HCM/Payroll</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #030712; color: #f9fafb; }
+    .env-node { cursor: pointer; }
+    .env-node rect { transition: filter 0.15s; }
+    .env-node:hover rect { filter: brightness(1.25); }
+    .dep-path { cursor: pointer; }
+    .dep-path:hover path { stroke-opacity: 1 !important; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #1f2937; }
+    ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+    input[type=date]::-webkit-calendar-picker-indicator { filter: invert(1) opacity(0.4); }
+    input, select, textarea { outline: none; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+const TODAY_STR = '2026-05-05';
+const TODAY     = new Date(TODAY_STR + 'T00:00:00');
+
+const STATUS_CFG = {
+  'Available':       { dot:'#10b981', bg:'#064e3b', border:'#059669', text:'#6ee7b7' },
+  'In Use':          { dot:'#3b82f6', bg:'#1e3a5f', border:'#2563eb', text:'#93c5fd' },
+  'Locked':          { dot:'#ef4444', bg:'#7f1d1d', border:'#dc2626', text:'#fca5a5' },
+  'Refresh Pending': { dot:'#f59e0b', bg:'#78350f', border:'#d97706', text:'#fcd34d' },
+};
+
+const TYPE_CFG = {
+  'SIT':              { color:'#3b82f6', bg:'#1e3a8a' },
+  'UAT':              { color:'#8b5cf6', bg:'#4c1d95' },
+  'Parallel Run':     { color:'#f97316', bg:'#7c2d12' },
+  'Regression':       { color:'#14b8a6', bg:'#134e4a' },
+  'Integration Test': { color:'#06b6d4', bg:'#164e63' },
+  'Other':            { color:'#6b7280', bg:'#1f2937' },
+};
+
+const NW = 148, NH = 76; // SVG node width/height
+
+// ─── Seed Data ───────────────────────────────────────────────────────────────
+const ENV_SEED = [
+  { id:'dev',     name:'DEV',     type:'Development',              owner:'Development Team',       status:'Available',       version:'Oracle Fusion 24C', lastRefresh:'2026-03-20', refreshSource:'Synthetic Data', dataMasked:true,  description:'Primary dev environment for HCM/Payroll config and customisations.', sx:28,  sy:190 },
+  { id:'sit1',    name:'SIT1',    type:'System Integration Test',  owner:'QA Team',                status:'In Use',          version:'Oracle Fusion 24C', lastRefresh:'2026-04-02', refreshSource:'PROD Clone',     dataMasked:true,  description:'Primary SIT environment for integrated HCM module testing.', sx:238, sy:105 },
+  { id:'sit2',    name:'SIT2',    type:'System Integration Test',  owner:'QA Team',                status:'Available',       version:'Oracle Fusion 24B', lastRefresh:'2026-02-18', refreshSource:'PROD Clone',     dataMasked:true,  description:'Secondary SIT for parallel test streams and regression cycles.', sx:238, sy:315 },
+  { id:'uat',     name:'UAT',     type:'User Acceptance Testing',  owner:'Business Readiness',     status:'Locked',          version:'Oracle Fusion 24C', lastRefresh:'2026-04-12', refreshSource:'PROD Clone',     dataMasked:true,  description:'Business-led UAT environment for acceptance testing and sign-off.', sx:458, sy:178 },
+  { id:'preprod', name:'PREPROD', type:'Pre-Production',           owner:'Release Management',     status:'Refresh Pending', version:'Oracle Fusion 24C', lastRefresh:'2026-01-28', refreshSource:'PROD Clone',     dataMasked:false, description:'Pre-production mirror for final release validation and dress rehearsals.', sx:668, sy:200 },
+  { id:'int',     name:'INT',     type:'Integration Hub',          owner:'Integration Team',       status:'In Use',          version:'Oracle Fusion 24C', lastRefresh:'2026-04-06', refreshSource:'Synthetic Data', dataMasked:true,  description:'Integration hub for payroll interfaces, middleware, and third-party feeds.', sx:98,  sy:395 },
+];
+
+const DEP_SEED = [
+  { id:'d1', from:'dev',  to:'sit1',    iface:'Code Promotion Pipeline',         proto:'CI/CD — Jenkins',        desc:'Automated build promotion from DEV to SIT1 on successful pipeline run.' },
+  { id:'d2', from:'dev',  to:'sit2',    iface:'Code Promotion Pipeline',         proto:'CI/CD — Jenkins',        desc:'Automated build promotion from DEV to SIT2 for parallel test streams.' },
+  { id:'d3', from:'sit1', to:'uat',     iface:'Regression Build Promotion',      proto:'Oracle LCM / CI/CD',     desc:'QA-validated build promoted from SIT1 to UAT for business acceptance.' },
+  { id:'d4', from:'uat',  to:'preprod', iface:'Release Package Deployment',      proto:'Oracle Lifecycle Mgmt',  desc:'Business-signed release package applied to PREPROD via Oracle LCM.' },
+  { id:'d5', from:'int',  to:'sit1',    iface:'Payroll Interface Feed',          proto:'REST API / SFTP',        desc:'Payroll journals, payment outputs and HR extract feeds routed to SIT1.' },
+  { id:'d6', from:'int',  to:'uat',     iface:'Middleware & Third-Party Feeds',  proto:'REST API',               desc:'Finance GL, Benefits and T&L middleware feeds via integration layer to UAT.' },
+];
+
+const ACT_SEED = [
+  { id:'a1', environmentId:'sit1',    name:'SIT Cycle 2 — HCM Core',           type:'SIT',              startDate:'2026-04-15', endDate:'2026-04-30', owner:'QA Team',           notes:'Full regression of Absence, Benefits, Compensation modules.' },
+  { id:'a2', environmentId:'uat',     name:'UAT Round 1 — Payroll',            type:'UAT',              startDate:'2026-04-22', endDate:'2026-05-10', owner:'Business Readiness',notes:'Business-led UAT for Payroll and Time & Labour.' },
+  { id:'a3', environmentId:'preprod', name:'Payroll Parallel Run',             type:'Parallel Run',     startDate:'2026-05-05', endDate:'2026-05-20', owner:'Payroll CoE',       notes:'Side-by-side parallel run vs legacy system before cutover.' },
+  { id:'a4', environmentId:'sit2',    name:'Regression — Integration Streams', type:'Regression',       startDate:'2026-04-18', endDate:'2026-04-28', owner:'QA Team',           notes:'Regression of all third-party integration touchpoints.' },
+  { id:'a5', environmentId:'int',     name:'Integration Testing — Finance',    type:'Integration Test', startDate:'2026-04-20', endDate:'2026-05-02', owner:'Integration Team',  notes:'End-to-end testing of GL, AP and AR interface feeds.' },
+];
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+const pd   = s => new Date(s + 'T00:00:00');
+const diff = (a,b) => Math.round((b-a)/86400000);
+const fmt  = s => s ? pd(s).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—';
+const uid  = () => 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2,5);
+
+const daysOld  = s => s ? diff(pd(s), TODAY) : null;
+const isStale  = (s, t) => !s || diff(pd(s), TODAY) > t;
+const overlaps = (a,b) => a.environmentId === b.environmentId && pd(a.startDate) <= pd(b.endDate) && pd(b.startDate) <= pd(a.endDate);
+
+const getConflicts = acts => {
+  const s = new Set();
+  for (let i=0;i<acts.length;i++) for (let j=i+1;j<acts.length;j++)
+    if (overlaps(acts[i],acts[j])) { s.add(acts[i].id); s.add(acts[j].id); }
+  return s;
+};
+
+const LS = { envs:'tem_envs', acts:'tem_acts', thresh:'tem_thresh' };
+const lsGet = (k,fb) => { try { const v=localStorage.getItem(k); return v?JSON.parse(v):fb; } catch{ return fb; } };
+const lsSet = (k,v)  => { try { localStorage.setItem(k,JSON.stringify(v)); } catch{} };
+
+// ─── SVG Architecture Helpers ─────────────────────────────────────────────────
+const nodeCenter = e => ({ x: e.sx + NW/2, y: e.sy + NH/2 });
+
+const edgePt = (env, tgt) => {
+  const cx = env.sx + NW/2, cy = env.sy + NH/2;
+  const dx = tgt.x - cx, dy = tgt.y - cy;
+  const sx = (NW/2) / Math.abs(dx||0.001), sy = (NH/2) / Math.abs(dy||0.001);
+  const sc = Math.min(sx,sy);
+  return { x: cx + dx*sc, y: cy + dy*sc };
+};
+
+const buildPath = (em, dep) => {
+  const f = em[dep.from], t = em[dep.to];
+  if (!f||!t) return '';
+  const tc = nodeCenter(t), fc = nodeCenter(f);
+  const s = edgePt(f, tc), e = edgePt(t, fc);
+  const dx = e.x-s.x, dy = e.y-s.y;
+  return `M${s.x} ${s.y} C${s.x+dx*0.4} ${s.y+dy*0.4},${e.x-dx*0.4} ${e.y-dy*0.4},${e.x} ${e.y}`;
+};
+
+// ─── UI Primitives ────────────────────────────────────────────────────────────
+const Dot = ({status,sz=8}) => {
+  const c = (STATUS_CFG[status]||STATUS_CFG['Available']).dot;
+  return <span style={{width:sz,height:sz,borderRadius:'50%',background:c,display:'inline-block',flexShrink:0}} />;
+};
+
+const Badge = ({status}) => {
+  const c = STATUS_CFG[status]||STATUS_CFG['Available'];
+  return (
+    <span style={{background:c.bg,color:c.text,border:`1px solid ${c.border}`,borderRadius:9999,
+      padding:'2px 10px',fontSize:11,fontWeight:600,display:'inline-flex',alignItems:'center',gap:5}}>
+      <Dot status={status} sz={6}/>{status}
+    </span>
+  );
+};
+
+const Warn = ({label}) => (
+  <span style={{background:'#7c2d12',color:'#fed7aa',border:'1px solid #c2410c',borderRadius:9999,padding:'2px 8px',fontSize:10,fontWeight:600}}>{label}</span>
+);
+
+const inp = {width:'100%',background:'#1f2937',border:'1px solid #374151',borderRadius:6,padding:'7px 10px',color:'#f9fafb',fontSize:13};
+const lbl = {fontSize:12,color:'#9ca3af',display:'block',marginBottom:3};
+
+// ─── Environment Card ─────────────────────────────────────────────────────────
+const EnvCard = ({env, acts, thresh, selected, onClick}) => {
+  const old   = daysOld(env.lastRefresh);
+  const stale = isStale(env.lastRefresh, thresh);
+  const envActs = acts.filter(a=>a.environmentId===env.id);
+  return (
+    <div onClick={onClick} style={{background:'#111827',border:`1px solid ${selected?'#6366f1':'#374151'}`,
+      borderRadius:12,overflow:'hidden',cursor:'pointer',
+      boxShadow:selected?'0 0 0 2px #6366f144':'none',transition:'box-shadow .15s'}}>
+      <div style={{background:'#1f2937',padding:'12px 16px',borderBottom:'1px solid #374151'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+          <div style={{display:'flex',alignItems:'center',gap:8}}>
+            <Dot status={env.status} sz={10}/>
+            <span style={{fontSize:16,fontWeight:700,color:'#f9fafb'}}>{env.name}</span>
+            <span style={{fontSize:10,color:'#9ca3af',background:'#374151',borderRadius:4,padding:'1px 6px'}}>{env.type}</span>
+          </div>
+          <Badge status={env.status}/>
+        </div>
+      </div>
+      <div style={{padding:'12px 16px'}}>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,fontSize:12}}>
+          {[['Owner',env.owner],['Version',env.version||'⚠ Unknown']].map(([k,v])=>(
+            <div key={k}><div style={{color:'#6b7280'}}>{k}</div>
+              <div style={{color:k==='Version'&&!env.version?'#f59e0b':'#d1d5db',fontWeight:500,marginTop:1}}>{v}</div></div>
+          ))}
+          <div><div style={{color:'#6b7280'}}>Last Refresh</div>
+            <div style={{color:stale?'#f59e0b':'#d1d5db',fontWeight:500,marginTop:1}}>
+              {fmt(env.lastRefresh)}{old!==null&&<span style={{color:'#6b7280',marginLeft:4}}>({old}d)</span>}
+            </div>
+          </div>
+          <div><div style={{color:'#6b7280'}}>Source</div>
+            <div style={{color:'#d1d5db',fontWeight:500,marginTop:1}}>{env.refreshSource}</div></div>
+        </div>
+
+        <div style={{display:'flex',flexWrap:'wrap',gap:4,marginTop:8}}>
+          {stale && <Warn label={`⚠ Data ${old}d old`}/>}
+          {!env.dataMasked && <Warn label="⚠ Unmasked"/>}
+          {env.dataMasked && !stale && (
+            <span style={{background:'#052e16',color:'#86efac',border:'1px solid #16a34a',borderRadius:9999,padding:'2px 8px',fontSize:10,fontWeight:600}}>✓ Masked</span>
+          )}
+        </div>
+
+        {envActs.length>0 && (
+          <div style={{marginTop:10,paddingTop:8,borderTop:'1px solid #374151'}}>
+            <div style={{fontSize:10,color:'#6b7280',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.06em'}}>Scheduled</div>
+            {envActs.slice(0,2).map(a=>{
+              const tc = TYPE_CFG[a.type]||TYPE_CFG['Other'];
+              return <div key={a.id} style={{display:'flex',alignItems:'center',gap:5,marginBottom:2}}>
+                <span style={{width:6,height:6,borderRadius:2,background:tc.color,flexShrink:0}}/>
+                <span style={{fontSize:11,color:'#9ca3af',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{a.name}</span>
+              </div>;
+            })}
+            {envActs.length>2&&<div style={{fontSize:11,color:'#6b7280'}}>+{envActs.length-2} more</div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ─── Stat Card ────────────────────────────────────────────────────────────────
+const StatCard = ({label,count,status,icon}) => {
+  const c = STATUS_CFG[status]||{bg:'#1f2937',border:'#374151'};
+  return (
+    <div style={{background:'#111827',border:`1px solid ${c.border}`,borderRadius:12,padding:'14px 20px',
+      display:'flex',alignItems:'center',gap:12,flex:1,minWidth:140}}>
+      <div style={{width:42,height:42,borderRadius:10,background:c.bg,display:'flex',alignItems:'center',justifyContent:'center',fontSize:18}}>{icon}</div>
+      <div>
+        <div style={{fontSize:26,fontWeight:700,color:'#f9fafb',lineHeight:1}}>{count}</div>
+        <div style={{fontSize:11,color:'#9ca3af',marginTop:3}}>{label}</div>
+      </div>
+    </div>
+  );
+};
+
+// ─── Architecture SVG ─────────────────────────────────────────────────────────
+const ArchView = ({envs,deps,thresh,selEnvId,selDepId,onEnv,onDep}) => {
+  const em = useMemo(()=>Object.fromEntries(envs.map(e=>[e.id,e])),[envs]);
+  return (
+    <svg viewBox="0 0 880 540" style={{width:'100%',height:'auto',minWidth:640}}>
+      <defs>
+        <marker id="arr"  markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3z" fill="#4b5563"/></marker>
+        <marker id="arra" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3z" fill="#818cf8"/></marker>
+        <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+          <path d="M30 0 L0 0 0 30" fill="none" stroke="#1f2937" strokeWidth="0.5"/>
+        </pattern>
+      </defs>
+      <rect width="880" height="540" fill="url(#grid)" rx="8"/>
+
+      {/* Dependency arrows */}
+      {deps.map(dep=>{
+        const pd = buildPath(em,dep); if(!pd) return null;
+        const active = dep.id===selDepId;
+        return (
+          <g key={dep.id} className="dep-path" onClick={()=>onDep(dep)}>
+            <path d={pd} fill="none" stroke="transparent" strokeWidth={14}/>
+            <path d={pd} fill="none" stroke={active?'#818cf8':'#4b5563'}
+              strokeWidth={active?2.5:1.5} strokeOpacity={active?1:0.65}
+              strokeDasharray={active?undefined:'5,3'}
+              markerEnd={active?'url(#arra)':'url(#arr)'}/>
+          </g>
+        );
+      })}
+
+      {/* Environment nodes */}
+      {envs.map(env=>{
+        const c = STATUS_CFG[env.status]||STATUS_CFG['Available'];
+        const stale = isStale(env.lastRefresh,thresh);
+        const sel = env.id===selEnvId;
+        const cx = env.sx, cy = env.sy;
+        return (
+          <g key={env.id} className="env-node" transform={`translate(${cx},${cy})`} onClick={()=>onEnv(env)}>
+            {sel&&<rect x={-4} y={-4} width={NW+8} height={NH+8} rx={14} fill="none" stroke="#6366f1" strokeWidth={2} opacity={0.9}/>}
+            <rect width={NW} height={NH} rx={10} fill="#1f2937" stroke={c.border} strokeWidth={1.5}/>
+            {/* colour bar */}
+            <rect width={NW} height={6} rx={10} fill={c.dot}/>
+            <rect y={4} width={NW} height={4} fill={c.dot}/>
+            {/* name */}
+            <text x={NW/2} y={30} textAnchor="middle" style={{fontSize:15,fontWeight:700,fill:'#f9fafb'}}>{env.name}</text>
+            {/* type */}
+            <text x={NW/2} y={44} textAnchor="middle" style={{fontSize:8.5,fill:'#9ca3af'}}>{env.type}</text>
+            {/* status */}
+            <circle cx={NW/2-18} cy={60} r={4} fill={c.dot}/>
+            <text x={NW/2-10} y={64} style={{fontSize:9,fill:c.text}}>{env.status}</text>
+            {/* warn */}
+            {(stale||!env.dataMasked)&&<text x={NW-8} y={20} textAnchor="end" style={{fontSize:13,fill:'#f59e0b'}}>⚠</text>}
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+// ─── Detail Panel (Architecture) ─────────────────────────────────────────────
+const Detail = ({env,dep,thresh}) => {
+  const row = (label,val,warn=false)=>(
+    <div key={label} style={{marginBottom:8}}>
+      <div style={{fontSize:11,color:'#6b7280'}}>{label}</div>
+      <div style={{fontSize:12,color:warn?'#f59e0b':'#d1d5db',marginTop:2}}>{val}</div>
+    </div>
+  );
+  if (dep) return (
+    <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:16}}>
+      <div style={{fontSize:10,color:'#6b7280',textTransform:'uppercase',marginBottom:8}}>Dependency</div>
+      <div style={{fontWeight:700,color:'#f9fafb',marginBottom:4}}>{dep.iface}</div>
+      <div style={{fontSize:12,color:'#818cf8',marginBottom:12}}>{dep.from.toUpperCase()} → {dep.to.toUpperCase()}</div>
+      {row('Protocol / Type', dep.proto)}
+      {row('Description', dep.desc)}
+    </div>
+  );
+  if (env) {
+    const old=daysOld(env.lastRefresh), stale=isStale(env.lastRefresh,thresh);
+    return (
+      <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:16}}>
+        <div style={{fontSize:10,color:'#6b7280',textTransform:'uppercase',marginBottom:8}}>Environment</div>
+        <div style={{fontWeight:700,color:'#f9fafb',fontSize:16,marginBottom:4}}>{env.name}</div>
+        <div style={{marginBottom:10}}><Badge status={env.status}/></div>
+        {row('Type', env.type)}
+        {row('Owner', env.owner)}
+        {row('Version', env.version||'⚠ Unknown', !env.version)}
+        {row('Last Refresh', `${fmt(env.lastRefresh)}${old!==null?` (${old}d ago)`:''}`, stale)}
+        {row('Refresh Source', env.refreshSource)}
+        {row('Data Masked', env.dataMasked?'Yes':'⚠ No — Unmasked', !env.dataMasked)}
+        <div style={{marginTop:8,fontSize:11,color:'#6b7280',lineHeight:1.5}}>{env.description}</div>
+      </div>
+    );
+  }
+  return (
+    <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:16,textAlign:'center'}}>
+      <div style={{fontSize:12,color:'#4b5563',padding:20}}>Click an environment node or dependency arrow to view details</div>
+    </div>
+  );
+};
+
+// ─── Gantt Chart ─────────────────────────────────────────────────────────────
+const GANTT_S = '2026-04-08', GANTT_E = '2026-05-28';
+const G_START = pd(GANTT_S), G_TOTAL = diff(G_START, pd(GANTT_E));
+const DW = 22, ROW_H = 52, LBL_W = 96;
+
+const Gantt = ({envs, acts, conflicts, onAdd, onDelete}) => {
+  const weeks = [];
+  const d = new Date(G_START);
+  while(diff(G_START,d)<=G_TOTAL) { weeks.push({label:new Date(d).toLocaleDateString('en-GB',{day:'2-digit',month:'short'}),off:diff(G_START,new Date(d))}); d.setDate(d.getDate()+7); }
+  const todayOff = diff(G_START,TODAY);
+
+  return (
+    <div>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}}>
+        <div>
+          <div style={{fontWeight:700,fontSize:15,color:'#f9fafb'}}>Environment Schedule</div>
+          <div style={{fontSize:12,color:'#6b7280',marginTop:2}}>{fmt(GANTT_S)} — {fmt(GANTT_E)}
+            {conflicts.size>0&&<span style={{color:'#ef4444',marginLeft:8}}>⚠ {conflicts.size} scheduling conflict{conflicts.size>1?'s':''}</span>}
+          </div>
+        </div>
+        <button onClick={onAdd} style={{background:'#4f46e5',color:'#fff',border:'none',borderRadius:8,padding:'8px 16px',cursor:'pointer',fontSize:13,fontWeight:600}}>+ Add Activity</button>
+      </div>
+
+      <div style={{overflowX:'auto'}}>
+        <div style={{minWidth:LBL_W+G_TOTAL*DW}}>
+          {/* Date header */}
+          <div style={{display:'flex',height:32,borderBottom:'1px solid #374151'}}>
+            <div style={{width:LBL_W,flexShrink:0,background:'#111827',position:'sticky',left:0,zIndex:2,borderRight:'1px solid #374151'}}/>
+            <div style={{flex:1,position:'relative'}}>
+              {weeks.map((w,i)=>(
+                <div key={i} style={{position:'absolute',left:w.off*DW,top:0,height:'100%',borderLeft:'1px solid #374151',
+                  fontSize:10,color:'#6b7280',paddingLeft:3,paddingTop:6,whiteSpace:'nowrap'}}>{w.label}</div>
+              ))}
+            </div>
+          </div>
+
+          {/* Rows */}
+          {envs.map((env,ri)=>{
+            const envActs = acts.filter(a=>a.environmentId===env.id);
+            return (
+              <div key={env.id} style={{display:'flex',height:ROW_H,background:ri%2?'#0d1220':'#0a0f1a',borderBottom:'1px solid #1f2937'}}>
+                {/* Label */}
+                <div style={{width:LBL_W,flexShrink:0,display:'flex',alignItems:'center',gap:6,padding:'0 10px',
+                  position:'sticky',left:0,background:ri%2?'#0d1220':'#0a0f1a',borderRight:'1px solid #374151',zIndex:1}}>
+                  <Dot status={env.status} sz={6}/>
+                  <span style={{fontSize:12,fontWeight:600,color:'#d1d5db'}}>{env.name}</span>
+                </div>
+                {/* Grid + bars */}
+                <div style={{flex:1,position:'relative'}}>
+                  {weeks.map((w,i)=>(
+                    <div key={i} style={{position:'absolute',left:w.off*DW,top:0,bottom:0,borderLeft:'1px solid #1f2937'}}/>
+                  ))}
+                  {/* Today line */}
+                  {todayOff>=0&&todayOff<=G_TOTAL&&(
+                    <div style={{position:'absolute',left:todayOff*DW,top:0,bottom:0,borderLeft:'2px solid #ef444466',zIndex:2}}/>
+                  )}
+                  {envActs.map(act=>{
+                    const off  = Math.max(0, diff(G_START, pd(act.startDate)));
+                    const dur  = diff(pd(act.startDate), pd(act.endDate))+1;
+                    const tc   = TYPE_CFG[act.type]||TYPE_CFG['Other'];
+                    const conf = conflicts.has(act.id);
+                    return (
+                      <div key={act.id} title={`${act.name}\n${fmt(act.startDate)} – ${fmt(act.endDate)}\n${act.owner}`}
+                        style={{position:'absolute',left:off*DW+2,width:dur*DW-4,top:9,height:34,
+                          background:tc.color+'25',border:`1.5px solid ${conf?'#ef4444':tc.color}`,
+                          borderRadius:6,display:'flex',alignItems:'center',paddingLeft:7,cursor:'default',overflow:'hidden'}}>
+                        <span style={{fontSize:10,fontWeight:600,color:'#e5e7eb',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',flex:1}}>
+                          {conf&&'⚠ '}{act.name}
+                        </span>
+                        <button onClick={e=>{e.stopPropagation();onDelete(act.id);}}
+                          style={{background:'none',border:'none',color:'#6b7280',cursor:'pointer',fontSize:11,padding:'0 4px',flexShrink:0}}>✕</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Today label */}
+      <div style={{fontSize:11,color:'#6b7280',marginTop:8}}>
+        <span style={{color:'#ef4444',fontWeight:600}}>— </span>Today ({fmt(TODAY_STR)})
+        &nbsp;&nbsp;
+        {Object.entries(TYPE_CFG).map(([t,c])=>(
+          <span key={t} style={{marginRight:12,display:'inline-flex',alignItems:'center',gap:4}}>
+            <span style={{width:10,height:10,background:c.color,borderRadius:2,display:'inline-block'}}/>
+            <span style={{color:'#9ca3af',fontSize:11}}>{t}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── Activity Modal ───────────────────────────────────────────────────────────
+const ActModal = ({envs,onClose,onSave,initial}) => {
+  const [f,setF] = useState(initial||{environmentId:envs[0]?.id||'',name:'',type:'SIT',startDate:TODAY_STR,endDate:TODAY_STR,owner:'',notes:''});
+  const up = k => e => setF(p=>({...p,[k]:e.target.value}));
+  const submit = e => { e.preventDefault(); if(!f.name||!f.environmentId) return; onSave({...f,id:initial?.id||uid()}); };
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.75)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:100}}
+      onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div style={{background:'#111827',border:'1px solid #374151',borderRadius:16,padding:24,width:480,maxWidth:'95vw'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:18}}>
+          <span style={{fontWeight:700,fontSize:15,color:'#f9fafb'}}>{initial?'Edit Activity':'Log New Activity'}</span>
+          <button onClick={onClose} style={{background:'none',border:'none',color:'#6b7280',fontSize:18,cursor:'pointer'}}>✕</button>
+        </div>
+        <form onSubmit={submit} style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <div style={{gridColumn:'1/-1'}}>
+            <label style={lbl}>Activity Name *</label>
+            <input style={inp} value={f.name} onChange={up('name')} placeholder="e.g. SIT Cycle 3 — Payroll" required/>
+          </div>
+          <div>
+            <label style={lbl}>Environment *</label>
+            <select style={inp} value={f.environmentId} onChange={up('environmentId')}>
+              {envs.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label style={lbl}>Type</label>
+            <select style={inp} value={f.type} onChange={up('type')}>
+              {Object.keys(TYPE_CFG).map(t=><option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div>
+            <label style={lbl}>Start Date *</label>
+            <input type="date" style={inp} value={f.startDate} onChange={up('startDate')} required/>
+          </div>
+          <div>
+            <label style={lbl}>End Date *</label>
+            <input type="date" style={inp} value={f.endDate} onChange={up('endDate')} required/>
+          </div>
+          <div style={{gridColumn:'1/-1'}}>
+            <label style={lbl}>Owner / Team</label>
+            <input style={inp} value={f.owner} onChange={up('owner')} placeholder="e.g. QA Team"/>
+          </div>
+          <div style={{gridColumn:'1/-1'}}>
+            <label style={lbl}>Notes</label>
+            <textarea style={{...inp,height:64,resize:'vertical'}} value={f.notes} onChange={up('notes')} placeholder="Optional notes…"/>
+          </div>
+          <div style={{gridColumn:'1/-1',display:'flex',justifyContent:'flex-end',gap:8,marginTop:4}}>
+            <button type="button" onClick={onClose} style={{background:'#374151',color:'#d1d5db',border:'none',borderRadius:8,padding:'8px 16px',cursor:'pointer',fontSize:13}}>Cancel</button>
+            <button type="submit" style={{background:'#4f46e5',color:'#fff',border:'none',borderRadius:8,padding:'8px 20px',cursor:'pointer',fontSize:13,fontWeight:600}}>Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// ─── Status Modal ─────────────────────────────────────────────────────────────
+const StsModal = ({env,onClose,onSave}) => {
+  const [s,setS] = useState(env.status);
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.75)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:100}}
+      onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div style={{background:'#111827',border:'1px solid #374151',borderRadius:16,padding:24,width:340}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+          <span style={{fontWeight:700,fontSize:14,color:'#f9fafb'}}>Update {env.name} Status</span>
+          <button onClick={onClose} style={{background:'none',border:'none',color:'#6b7280',fontSize:18,cursor:'pointer'}}>✕</button>
+        </div>
+        <select style={inp} value={s} onChange={e=>setS(e.target.value)}>
+          {Object.keys(STATUS_CFG).map(o=><option key={o} value={o}>{o}</option>)}
+        </select>
+        <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:14}}>
+          <button onClick={onClose} style={{background:'#374151',color:'#d1d5db',border:'none',borderRadius:8,padding:'8px 16px',cursor:'pointer',fontSize:13}}>Cancel</button>
+          <button onClick={()=>onSave(s)} style={{background:'#4f46e5',color:'#fff',border:'none',borderRadius:8,padding:'8px 20px',cursor:'pointer',fontSize:13,fontWeight:600}}>Update</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── App ──────────────────────────────────────────────────────────────────────
+const App = () => {
+  const [envs,   setEnvs]   = useState(()=>lsGet(LS.envs,   ENV_SEED));
+  const [acts,   setActs]   = useState(()=>lsGet(LS.acts,   ACT_SEED));
+  const [thresh, setThresh] = useState(()=>lsGet(LS.thresh, 60));
+  const [tab,    setTab]    = useState('dashboard');
+  const [q,      setQ]      = useState('');
+  const [stsFil, setStsFil] = useState('All');
+  const [selEnv, setSelEnv] = useState(null);
+  const [selDep, setSelDep] = useState(null);
+  const [actModal, setActModal] = useState(false);
+  const [stsModal, setStsModal] = useState(null);
+
+  useEffect(()=>lsSet(LS.envs,  envs),   [envs]);
+  useEffect(()=>lsSet(LS.acts,  acts),   [acts]);
+  useEffect(()=>lsSet(LS.thresh,thresh), [thresh]);
+
+  const conflicts = useMemo(()=>getConflicts(acts),[acts]);
+
+  const filtered = useMemo(()=>envs.filter(e=>{
+    const m = q.toLowerCase();
+    return (!m||e.name.toLowerCase().includes(m)||e.owner.toLowerCase().includes(m)||e.type.toLowerCase().includes(m))
+      && (stsFil==='All'||e.status===stsFil);
+  }),[envs,q,stsFil]);
+
+  const counts = useMemo(()=>{
+    const r={}; envs.forEach(e=>r[e.status]=(r[e.status]||0)+1); return r;
+  },[envs]);
+
+  const staleEnvs    = useMemo(()=>envs.filter(e=>isStale(e.lastRefresh,thresh)),[envs,thresh]);
+  const unmaskedEnvs = useMemo(()=>envs.filter(e=>!e.dataMasked),[envs]);
+
+  const saveAct = act => {
+    setActs(p=>p.find(a=>a.id===act.id)?p.map(a=>a.id===act.id?act:a):[...p,act]);
+    setActModal(false);
+  };
+  const delAct  = id => setActs(p=>p.filter(a=>a.id!==id));
+  const updSts  = (id,s) => { setEnvs(p=>p.map(e=>e.id===id?{...e,status:s}:e)); setStsModal(null); };
+  const reset   = () => { if(window.confirm('Reset all data to defaults?')){setEnvs(ENV_SEED);setActs(ACT_SEED);setThresh(60);} };
+
+  const tabs = [
+    {id:'dashboard',  label:'⊞  Dashboard'},
+    {id:'architecture',label:'⬡  Architecture'},
+    {id:'schedule',   label:'⊟  Schedule'},
+    {id:'settings',   label:'⚙  Settings'},
+  ];
+
+  return (
+    <div style={{minHeight:'100vh',background:'#030712',color:'#f9fafb'}}>
+
+      {/* Top bar */}
+      <div style={{background:'#0f172a',borderBottom:'1px solid #1e293b',padding:'0 24px',display:'flex',alignItems:'center',gap:16,height:54}}>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <div style={{width:30,height:30,background:'#4f46e5',borderRadius:8,display:'flex',alignItems:'center',justifyContent:'center',fontSize:16,fontWeight:700,color:'#c7d2fe'}}>⬡</div>
+          <span style={{fontWeight:700,fontSize:14,color:'#f1f5f9'}}>Test Environment Dashboard</span>
+          <span style={{fontSize:10,color:'#64748b',background:'#1e293b',borderRadius:4,padding:'2px 6px'}}>Oracle HCM / Payroll</span>
+        </div>
+        <div style={{flex:1}}/>
+        <span style={{fontSize:11,color:'#64748b'}}>Today: {fmt(TODAY_STR)}</span>
+        {conflicts.size>0&&(
+          <span style={{background:'#7f1d1d',color:'#fca5a5',border:'1px solid #dc2626',borderRadius:6,padding:'4px 10px',fontSize:11,fontWeight:600}}>
+            ⚠ {conflicts.size} Conflict{conflicts.size>1?'s':''}
+          </span>
+        )}
+      </div>
+
+      {/* Tab bar */}
+      <div style={{background:'#0f172a',borderBottom:'1px solid #1e293b',padding:'0 24px',display:'flex',gap:2}}>
+        {tabs.map(t=>(
+          <button key={t.id} onClick={()=>setTab(t.id)} style={{
+            background:'none',border:'none',borderBottom:tab===t.id?'2px solid #6366f1':'2px solid transparent',
+            color:tab===t.id?'#f1f5f9':'#64748b',padding:'10px 16px',cursor:'pointer',
+            fontSize:13,fontWeight:tab===t.id?600:400,transition:'color .15s'}}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Main content */}
+      <div style={{padding:24,maxWidth:1440,margin:'0 auto'}}>
+
+        {/* ── DASHBOARD ── */}
+        {tab==='dashboard'&&(
+          <div>
+            {/* Stats */}
+            <div style={{display:'flex',flexWrap:'wrap',gap:12,marginBottom:20}}>
+              <StatCard label="Available"       count={counts['Available']||0}       status="Available"       icon="✓"/>
+              <StatCard label="In Use"          count={counts['In Use']||0}           status="In Use"          icon="▶"/>
+              <StatCard label="Locked"          count={counts['Locked']||0}           status="Locked"          icon="🔒"/>
+              <StatCard label="Refresh Pending" count={counts['Refresh Pending']||0}  status="Refresh Pending" icon="↻"/>
+              <div style={{background:'#111827',border:'1px solid #78350f',borderRadius:12,padding:'14px 20px',
+                display:'flex',alignItems:'center',gap:12,flex:1,minWidth:140}}>
+                <div style={{width:42,height:42,borderRadius:10,background:'#431407',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18}}>⚠</div>
+                <div>
+                  <div style={{fontSize:26,fontWeight:700,color:'#f9fafb',lineHeight:1}}>{staleEnvs.length}</div>
+                  <div style={{fontSize:11,color:'#9ca3af',marginTop:3}}>Stale (&gt;{thresh}d)</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Alerts */}
+            {(staleEnvs.length>0||unmaskedEnvs.length>0)&&(
+              <div style={{display:'flex',flexWrap:'wrap',gap:12,marginBottom:18}}>
+                {staleEnvs.length>0&&(
+                  <div style={{flex:1,minWidth:260,background:'#1c0d00',border:'1px solid #92400e',borderRadius:10,padding:'11px 16px'}}>
+                    <div style={{fontSize:12,fontWeight:700,color:'#fbbf24',marginBottom:3}}>⚠ Stale Data Warning</div>
+                    <div style={{fontSize:12,color:'#d97706'}}>{staleEnvs.map(e=>e.name).join(', ')} — data older than {thresh} days</div>
+                  </div>
+                )}
+                {unmaskedEnvs.length>0&&(
+                  <div style={{flex:1,minWidth:260,background:'#1a0000',border:'1px solid #991b1b',borderRadius:10,padding:'11px 16px'}}>
+                    <div style={{fontSize:12,fontWeight:700,color:'#f87171',marginBottom:3}}>⚠ Unmasked Data Risk</div>
+                    <div style={{fontSize:12,color:'#ef4444'}}>{unmaskedEnvs.map(e=>e.name).join(', ')} — contains unmasked production data</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Filters */}
+            <div style={{display:'flex',flexWrap:'wrap',gap:10,marginBottom:18}}>
+              <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search environments…"
+                style={{flex:1,minWidth:200,background:'#111827',border:'1px solid #374151',borderRadius:8,padding:'8px 12px',color:'#f9fafb',fontSize:13}}/>
+              {['All',...Object.keys(STATUS_CFG)].map(s=>(
+                <button key={s} onClick={()=>setStsFil(s)} style={{
+                  background:stsFil===s?'#4f46e5':'#1f2937',color:stsFil===s?'#fff':'#9ca3af',
+                  border:`1px solid ${stsFil===s?'#6366f1':'#374151'}`,borderRadius:8,
+                  padding:'7px 14px',cursor:'pointer',fontSize:12,whiteSpace:'nowrap',fontWeight:stsFil===s?600:400}}>
+                  {s}
+                </button>
+              ))}
+            </div>
+
+            {/* Cards grid */}
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(290px,1fr))',gap:14}}>
+              {filtered.map(env=>(
+                <div key={env.id}>
+                  <EnvCard env={env} acts={acts} thresh={thresh}
+                    selected={selEnv?.id===env.id}
+                    onClick={()=>setSelEnv(p=>p?.id===env.id?null:env)}/>
+                  {selEnv?.id===env.id&&(
+                    <div style={{background:'#1f2937',border:'1px solid #374151',borderTop:'none',
+                      borderRadius:'0 0 12px 12px',padding:'10px 16px',display:'flex',gap:8}}>
+                      <button onClick={()=>setStsModal(env)} style={{background:'#374151',color:'#d1d5db',border:'none',borderRadius:6,padding:'6px 12px',cursor:'pointer',fontSize:12}}>Update Status</button>
+                      <button onClick={()=>{setTab('schedule');setActModal(true);}} style={{background:'#4f46e5',color:'#fff',border:'none',borderRadius:6,padding:'6px 12px',cursor:'pointer',fontSize:12,fontWeight:600}}>Log Activity</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            {filtered.length===0&&<div style={{textAlign:'center',color:'#4b5563',padding:60,fontSize:14}}>No environments match your search.</div>}
+          </div>
+        )}
+
+        {/* ── ARCHITECTURE ── */}
+        {tab==='architecture'&&(
+          <div>
+            <div style={{display:'flex',gap:16,alignItems:'flex-start'}}>
+              <div style={{flex:1}}>
+                <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:16}}>
+                  <div style={{fontSize:12,color:'#6b7280',marginBottom:10}}>Click a node or arrow to inspect. Dashed arrows = promotion / feed direction.</div>
+                  <ArchView envs={envs} deps={DEP_SEED} thresh={thresh}
+                    selEnvId={selEnv?.id} selDepId={selDep?.id}
+                    onEnv={e=>{setSelEnv(e);setSelDep(null);}}
+                    onDep={d=>{setSelDep(d);setSelEnv(null);}}/>
+                </div>
+                {/* Legend */}
+                <div style={{display:'flex',flexWrap:'wrap',gap:12,marginTop:10}}>
+                  {Object.entries(STATUS_CFG).map(([s,c])=>(
+                    <span key={s} style={{display:'inline-flex',alignItems:'center',gap:5,fontSize:11,color:'#9ca3af'}}>
+                      <span style={{width:10,height:10,background:c.dot,borderRadius:2,display:'inline-block'}}/>
+                      {s}
+                    </span>
+                  ))}
+                  <span style={{fontSize:11,color:'#9ca3af'}}>⚠ = stale or unmasked</span>
+                </div>
+              </div>
+
+              {/* Detail + status update */}
+              <div style={{width:274,flexShrink:0}}>
+                <Detail env={selEnv} dep={selDep} thresh={thresh}/>
+                {selEnv&&(
+                  <button onClick={()=>setStsModal(selEnv)} style={{marginTop:8,width:'100%',background:'#374151',color:'#d1d5db',border:'1px solid #4b5563',borderRadius:8,padding:'8px',cursor:'pointer',fontSize:12}}>
+                    Update Status
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Dependency table */}
+            <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:16,marginTop:16}}>
+              <div style={{fontWeight:700,color:'#f9fafb',fontSize:14,marginBottom:12}}>Integration Dependency Register</div>
+              <div style={{overflowX:'auto'}}>
+                <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
+                  <thead>
+                    <tr style={{borderBottom:'1px solid #374151'}}>
+                      {['From','To','Interface','Protocol','Description'].map(h=>(
+                        <th key={h} style={{textAlign:'left',color:'#6b7280',padding:'5px 10px',fontWeight:600,whiteSpace:'nowrap'}}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {DEP_SEED.map(d=>(
+                      <tr key={d.id} onClick={()=>{setSelDep(d);setSelEnv(null);}} style={{
+                        borderBottom:'1px solid #1f2937',cursor:'pointer',
+                        background:selDep?.id===d.id?'#1e3a5f':'transparent'}}>
+                        <td style={{padding:'7px 10px',color:'#93c5fd',fontWeight:600}}>{d.from.toUpperCase()}</td>
+                        <td style={{padding:'7px 10px',color:'#93c5fd',fontWeight:600}}>{d.to.toUpperCase()}</td>
+                        <td style={{padding:'7px 10px',color:'#d1d5db'}}>{d.iface}</td>
+                        <td style={{padding:'7px 10px',color:'#a5b4fc',whiteSpace:'nowrap'}}>{d.proto}</td>
+                        <td style={{padding:'7px 10px',color:'#6b7280'}}>{d.desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── SCHEDULE ── */}
+        {tab==='schedule'&&(
+          <div>
+            <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:20,marginBottom:16}}>
+              <Gantt envs={envs} acts={acts} conflicts={conflicts} onAdd={()=>setActModal(true)} onDelete={delAct}/>
+            </div>
+
+            {/* Activity list */}
+            <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:20}}>
+              <div style={{fontWeight:700,fontSize:14,color:'#f9fafb',marginBottom:12}}>All Scheduled Activities</div>
+              {acts.length===0&&<div style={{color:'#4b5563',fontSize:13}}>No activities scheduled.</div>}
+              <div style={{display:'flex',flexDirection:'column',gap:8}}>
+                {acts.map(act=>{
+                  const env = envs.find(e=>e.id===act.environmentId);
+                  const tc  = TYPE_CFG[act.type]||TYPE_CFG['Other'];
+                  const conf= conflicts.has(act.id);
+                  return (
+                    <div key={act.id} style={{background:'#1f2937',borderRadius:8,padding:'10px 14px',
+                      border:`1px solid ${conf?'#dc2626':'#374151'}`,display:'flex',alignItems:'center',gap:12}}>
+                      <span style={{width:10,height:10,background:tc.color,borderRadius:3,flexShrink:0}}/>
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{fontSize:13,fontWeight:600,color:'#f9fafb'}}>
+                          {conf&&<span style={{color:'#ef4444'}}>⚠ </span>}{act.name}
+                        </div>
+                        <div style={{fontSize:11,color:'#6b7280',marginTop:2}}>
+                          {env?.name||act.environmentId} · {fmt(act.startDate)} – {fmt(act.endDate)} · {act.owner||'—'}
+                        </div>
+                      </div>
+                      <span style={{background:tc.bg,color:tc.color,border:`1px solid ${tc.color}55`,
+                        borderRadius:9999,padding:'2px 8px',fontSize:10,fontWeight:600,whiteSpace:'nowrap'}}>{act.type}</span>
+                      <button onClick={()=>delAct(act.id)} style={{background:'none',border:'none',color:'#6b7280',cursor:'pointer',fontSize:14,padding:0,flexShrink:0}}>✕</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── SETTINGS ── */}
+        {tab==='settings'&&(
+          <div style={{maxWidth:640}}>
+            <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:24,marginBottom:16}}>
+              <div style={{fontWeight:700,fontSize:15,color:'#f9fafb',marginBottom:16}}>Dashboard Settings</div>
+              <div style={{marginBottom:20}}>
+                <label style={{fontSize:13,color:'#d1d5db',display:'block',marginBottom:4}}>Stale Data Threshold (days)</label>
+                <div style={{fontSize:12,color:'#6b7280',marginBottom:8}}>Environments with data older than this threshold are flagged with a warning.</div>
+                <div style={{display:'flex',alignItems:'center',gap:8}}>
+                  <input type="number" min="1" max="365" value={thresh} onChange={e=>setThresh(Number(e.target.value))}
+                    style={{...inp,width:100}}/>
+                  <span style={{fontSize:13,color:'#6b7280'}}>days</span>
+                </div>
+              </div>
+              <div style={{borderTop:'1px solid #374151',paddingTop:16}}>
+                <div style={{fontSize:13,color:'#d1d5db',marginBottom:4}}>Local Storage</div>
+                <div style={{fontSize:12,color:'#6b7280',marginBottom:10}}>Status changes and activities are persisted to browser localStorage automatically.</div>
+                <button onClick={reset} style={{background:'#7f1d1d',color:'#fca5a5',border:'1px solid #991b1b',borderRadius:8,padding:'8px 16px',cursor:'pointer',fontSize:13}}>
+                  Reset to Seed Data
+                </button>
+              </div>
+            </div>
+
+            {/* Environment registry table */}
+            <div style={{background:'#111827',border:'1px solid #374151',borderRadius:12,padding:24}}>
+              <div style={{fontWeight:700,fontSize:14,color:'#f9fafb',marginBottom:12}}>Environment Registry</div>
+              <div style={{overflowX:'auto'}}>
+                <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
+                  <thead>
+                    <tr style={{borderBottom:'1px solid #374151'}}>
+                      {['Env','Type','Owner','Version','Last Refresh','Masked','Status'].map(h=>(
+                        <th key={h} style={{textAlign:'left',color:'#6b7280',padding:'5px 8px',fontWeight:600,whiteSpace:'nowrap'}}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {envs.map(env=>(
+                      <tr key={env.id} style={{borderBottom:'1px solid #1f2937'}}>
+                        <td style={{padding:'7px 8px'}}>
+                          <div style={{display:'flex',alignItems:'center',gap:6}}>
+                            <Dot status={env.status} sz={6}/><span style={{fontWeight:600,color:'#d1d5db'}}>{env.name}</span>
+                          </div>
+                        </td>
+                        <td style={{padding:'7px 8px',color:'#9ca3af'}}>{env.type}</td>
+                        <td style={{padding:'7px 8px',color:'#9ca3af',whiteSpace:'nowrap'}}>{env.owner}</td>
+                        <td style={{padding:'7px 8px',color:env.version?'#9ca3af':'#f59e0b'}}>{env.version||'⚠ Unknown'}</td>
+                        <td style={{padding:'7px 8px',color:isStale(env.lastRefresh,thresh)?'#f59e0b':'#9ca3af',whiteSpace:'nowrap'}}>
+                          {fmt(env.lastRefresh)}{daysOld(env.lastRefresh)!==null&&<span style={{color:'#6b7280',marginLeft:4}}>({daysOld(env.lastRefresh)}d)</span>}
+                        </td>
+                        <td style={{padding:'7px 8px',color:env.dataMasked?'#86efac':'#f87171'}}>{env.dataMasked?'Yes':'⚠ No'}</td>
+                        <td style={{padding:'7px 8px'}}><Badge status={env.status}/></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Modals */}
+      {actModal&&<ActModal envs={envs} onClose={()=>setActModal(false)} onSave={saveAct}/>}
+      {stsModal&&<StsModal env={stsModal} onClose={()=>setStsModal(null)} onSave={(s)=>updSts(stsModal.id,s)}/>}
+    </div>
+  );
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
